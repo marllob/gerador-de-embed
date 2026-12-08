@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gerador de embed | YouTube e Vimeo</title>
+<style>
+:root{color-scheme:dark;--bg:#101117;--panel:#191b24;--line:#343747;--ink:#f3f3fa;--muted:#b1b4c8;--accent:#c5b7ff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top right,#272039 0,transparent 55%),var(--bg);color:var(--ink);font:1rem/1.5 system-ui,sans-serif;min-height:100vh}
+main{max-width:1100px;margin:auto;padding:clamp(24px,6vw,76px) 22px}
+header{margin-bottom:32px}
+h1{font-size:clamp(2.45rem,7vw,4.5rem);letter-spacing:-.065em;line-height:1;margin:0 0 14px}
+p{color:var(--muted);margin:0}
+.grid{display:grid;grid-template-columns:1fr 1.12fr;gap:18px}
+section,form{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:clamp(18px,3vw,28px);min-width:0}
+h2{font-size:1.2rem;margin:0 0 20px}
+label,legend{font-weight:600;font-size:.9rem}
+input,button,textarea{font:inherit}
+input:not([type=checkbox]),textarea{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:11px 12px}
+label>input:not([type=checkbox]){display:block;margin-top:6px}
+input:focus-visible,button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.dimensions{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
+fieldset{padding:0;border:0;margin:0 0 20px;min-width:0}
+legend{margin-bottom:10px;padding:0}
+.options{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.options label{display:flex;align-items:center;gap:7px;font-weight:500}
+input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px;margin:0;flex:none}
+button{border:0;border-radius:10px;padding:10px 16px;background:var(--accent);color:#21153e;font-weight:700;cursor:pointer}
+button:disabled{opacity:.48;cursor:default}
+form button{width:100%}
+.result-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+.result-heading h2{margin:0}
+textarea{resize:vertical;min-height:260px;font: .9rem/1.65 ui-monospace,Consolas,monospace;display:block}
+.status{margin-top:9px;min-height:1.5em;font-size:.9rem}
+.error{color:#ffb6bf}
+@media(max-width:720px){.grid{grid-template-columns:1fr}}
+.version{margin-top:16px;color:var(--muted);font-size:.825rem;text-align:right}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Gerador de embed</h1>
+<p>Cole um link do YouTube ou Vimeo e copie o código HTML para o seu site.</p>
+</header>
+<div class="grid">
+<form id="embed-form">
+<h2>Configurar vídeo</h2>
+<label>Link do vídeo
+<input id="video" type="text" inputmode="url" placeholder="https://vimeo.com/…" required autocomplete="off" spellcheck="false">
+</label>
+<div class="dimensions">
+<label>Largura (px)<input id="width" type="number" min="1" step="1" value="1920" required></label>
+<label>Altura (px)<input id="height" type="number" min="1" step="1" value="1080" required></label>
+</div>
+<fieldset>
+<legend>Reprodução</legend>
+<div class="options">
+<label><input id="autoplay" type="checkbox" checked> Iniciar automaticamente</label>
+<label><input id="loop" type="checkbox" checked> Repetir vídeo</label>
+<label><input id="muted" type="checkbox" checked> Começar sem som</label>
+<label><input id="controls" type="checkbox"> Mostrar controles</label>
+</div>
+</fieldset>
+<button type="submit">Gerar embed</button>
+<p id="error" class="status error" role="alert"></p>
+</form>
+<section aria-labelledby="result-title">
+<div class="result-heading">
+<h2 id="result-title">Código HTML</h2>
+<button type="button" id="copy" disabled>Copiar código</button>
+</div>
+<textarea id="code" aria-labelledby="result-title" placeholder="O iframe gerado aparece aqui." readonly spellcheck="false" wrap="off"></textarea>
+<p id="status" class="status" role="status"></p>
+</section>
+</div>
+<footer class="version">Ver 1.0.1</footer>
+</main>
+<script>
+const byId = (id) => document.getElementById(id);
+const form = byId('embed-form');
+const code = byId('code');
+const copy = byId('copy');
+const error = byId('error');
+const status = byId('status');
+
+function parseVideo(value) {
+  const link = value.trim();
+  const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(link) ? link : 'https://' + link);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) {
+    return null;
+  }
+  const host = url.hostname;
+  const path = url.pathname.split('/').filter(Boolean);
+  if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(host)) {
+    const id = host === 'youtu.be' ? path[0] :
+      path[0] === 'watch' ? url.searchParams.get('v') :
+      ['shorts', 'embed', 'live'].includes(path[0]) ? path[1] : '';
+    return id && /^[\w-]{11}$/.test(id) ? { platform: 'YouTube', id } : null;
+  }
+  if (['vimeo.com', 'www.vimeo.com', 'player.vimeo.com'].includes(host)) {
+    const match = url.pathname.match(/^\/(\d+)(?:\/([a-z\d]+))?\/?$/i);
+    const player = url.pathname.match(/^\/video\/(\d+)\/?$/);
+    const collection = url.pathname.match(/^\/(?:channels\/[^/]+|groups\/[^/]+\/videos|showcase\/\d+\/video)\/(\d+)\/?$/);
+    const id = (match || player || collection)?.[1];
+    const hash = url.searchParams.get('h') || match?.[2] || '';
+    if (id && (!hash || /^[a-z\d]+$/i.test(hash))) return { platform: 'Vimeo', id, hash };
+  }
+  return null;
+}
+
+function generateEmbed(video, options) {
+  const vimeo = video.platform === 'Vimeo';
+  const params = new URLSearchParams();
+  if (vimeo && video.hash) params.set('h', video.hash);
+  params.set('autoplay', Number(options.autoplay));
+  params.set('loop', Number(options.loop));
+  params.set(vimeo ? 'muted' : 'mute', Number(options.muted));
+  if (vimeo) {
+    for (const name of ['autopause', 'title', 'byline', 'portrait']) params.set(name, '0');
+  } else {
+    if (options.loop) params.set('playlist', video.id);
+    params.set('playsinline', '1');
+  }
+  params.set('controls', Number(options.controls));
+  const base = vimeo ? 'https://player.vimeo.com/video/' : 'https://www.youtube.com/embed/';
+  const src = (base + video.id + '?' + params).replaceAll('&', '&amp;');
+  return [
+    '<iframe',
+    '    src="' + src + '"',
+    '    title="Vídeo do ' + video.platform + '"',
+    '    width="' + options.width + '"',
+    '    height="' + options.height + '"',
+    '    style="border: 0;"',
+    '    allow="autoplay; fullscreen; picture-in-picture"',
+    '    allowfullscreen>',
+    '</iframe>'
+  ].join('\n');
+}
+
+function clearResult() {
+  code.value = '';
+  copy.disabled = true;
+  error.textContent = '';
+  status.textContent = '';
+}
+
+form.addEventListener('input', clearResult);
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  clearResult();
+  let video;
+  try {
+    video = parseVideo(byId('video').value);
+  } catch {
+    video = null;
+  }
+  if (!video) {
+    error.textContent = 'Cole um link válido de um vídeo do YouTube ou Vimeo.';
+    byId('video').focus();
+    return;
+  }
+  const options = { width: byId('width').valueAsNumber, height: byId('height').valueAsNumber };
+  if (![options.width, options.height].every((size) => Number.isSafeInteger(size) && size > 0)) {
+    error.textContent = 'Informe uma largura e uma altura válidas em pixels.';
+    return;
+  }
+  for (const name of ['autoplay', 'loop', 'muted', 'controls']) options[name] = byId(name).checked;
+  code.value = generateEmbed(video, options);
+  copy.disabled = false;
+  status.textContent = 'Embed do ' + video.platform + ' pronto para copiar.';
+});
+
+copy.addEventListener('click', async () => {
+  const value = code.value;
+  try {
+    await navigator.clipboard.writeText(value);
+    if (code.value === value) status.textContent = 'Código copiado.';
+  } catch {
+    if (code.value !== value) return;
+    code.focus();
+    code.select();
+    status.textContent = document.execCommand('copy') ? 'Código copiado.' : 'Código selecionado. Use Ctrl+C ou ⌘C para copiar.';
+  }
+});
+</script>
+</body>
+</html>
